@@ -107,7 +107,7 @@ def execute_swap(w3, account, token_in, token_out, fee, amount_in, slippage_perc
         slippage_percent: slippage tolerance as a percentage (e.g. 0.5)
 
     Returns:
-        Transaction receipt.
+        Tuple of (transaction receipt, quoted_amount_out).
     """
     token_in = Web3.to_checksum_address(token_in)
     token_out = Web3.to_checksum_address(token_out)
@@ -159,4 +159,4 @@ def execute_swap(w3, account, token_in, token_out, fee, amount_in, slippage_perc
         print(f"  Swap confirmed in block {receipt['blockNumber']}")
     else:
         print(f"  Swap FAILED in block {receipt['blockNumber']}")
-    return receipt
+    return receipt, quoted_amount_out

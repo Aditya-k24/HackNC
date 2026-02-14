@@ -8,7 +8,8 @@ from web3 import Web3
 
 import config
 from price_feed import get_price_history
-from strategy import Signal, evaluate_signal
+from strategy import Signal, compute_sma, evaluate_signal
+from trade_proof import record_trade_proof
 from uniswap import (
     check_and_approve,
     execute_swap,
@@ -63,7 +64,7 @@ def main():
     # --- Test swap (one-time) ---
     print("\n[TEST MODE] Executing a test swap to verify on-chain flow...")
     try:
-        receipt = execute_swap(
+        receipt, quoted_out = execute_swap(
             w3, account,
             token_in_address, token_out_address,
             config.POOL_FEE, amount_in_raw,
@@ -71,6 +72,14 @@ def main():
         )
         print(f"[TEST MODE] SUCCESS! TX: {receipt['transactionHash'].hex()}")
         print(f"[TEST MODE] View on Etherscan: https://sepolia.etherscan.io/tx/{receipt['transactionHash'].hex()}\n")
+        record_trade_proof(
+            w3, account, receipt, "TEST",
+            token_in_address, token_out_address,
+            amount_in_raw, quoted_out,
+            config.SLIPPAGE_PERCENT, 0,
+            None, None,
+            token_in_decimals, token_out_decimals,
+        )
     except Exception as e:
         print(f"[TEST MODE] Swap failed: {e}\n")
 
@@ -93,18 +102,31 @@ def main():
 
             timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
             current_price = prices[-1] if prices else 0
+
+            # Compute SMAs for proof logging
+            short_sma = compute_sma(prices, config.SHORT_SMA_PERIOD)
+            long_sma = compute_sma(prices, config.LONG_SMA_PERIOD)
+
             print(f"[{timestamp}] Price: ${current_price:.2f} | Signal: {signal.value}")
 
             # 3. Act on signal changes
             if signal == Signal.BUY and last_signal != Signal.BUY:
                 print(f"\n>>> BUY signal detected! Swapping {config.TRADE_AMOUNT} {config.TRADE_TOKEN_IN} -> {config.TRADE_TOKEN_OUT}")
-                receipt = execute_swap(
+                receipt, quoted_out = execute_swap(
                     w3, account,
                     token_in_address, token_out_address,
                     config.POOL_FEE, amount_in_raw,
                     config.SLIPPAGE_PERCENT,
                 )
                 print(f">>> TX: {receipt['transactionHash'].hex()}\n")
+                record_trade_proof(
+                    w3, account, receipt, "BUY",
+                    token_in_address, token_out_address,
+                    amount_in_raw, quoted_out,
+                    config.SLIPPAGE_PERCENT, current_price,
+                    short_sma, long_sma,
+                    token_in_decimals, token_out_decimals,
+                )
 
             elif signal == Signal.SELL and last_signal != Signal.SELL:
                 # Sell: swap token_out back to token_in
@@ -119,13 +141,21 @@ def main():
                         w3, account, token_out_address,
                         config.SWAP_ROUTER_ADDRESS, token_out_balance,
                     )
-                    receipt = execute_swap(
+                    receipt, quoted_out = execute_swap(
                         w3, account,
                         token_out_address, token_in_address,
                         config.POOL_FEE, token_out_balance,
                         config.SLIPPAGE_PERCENT,
                     )
                     print(f">>> TX: {receipt['transactionHash'].hex()}\n")
+                    record_trade_proof(
+                        w3, account, receipt, "SELL",
+                        token_out_address, token_in_address,
+                        token_out_balance, quoted_out,
+                        config.SLIPPAGE_PERCENT, current_price,
+                        short_sma, long_sma,
+                        token_out_decimals, token_in_decimals,
+                    )
                 else:
                     print(f"  SELL signal but no {config.TRADE_TOKEN_OUT} balance to sell.")
 
